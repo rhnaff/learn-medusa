@@ -93,6 +93,17 @@ const ShippingAddress = ({
     })
   }
 
+  // Kode pos: hanya angka, maksimal 5 digit
+  const handlePostalCodeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setFormData({
+      ...formData,
+      [e.target.name]: e.target.value.replace(/\D/g, "").slice(0, 5),
+    })
+  }
+
+  const postalCode = formData["shipping_address.postal_code"]
+  const showPostalError = postalCode.length > 0 && postalCode.length !== 5
+
   return (
     <>
       {customer && (addressesInRegion?.length || 0) > 0 && (
@@ -128,7 +139,7 @@ const ShippingAddress = ({
           value={formData["shipping_address.last_name"]}
           onChange={handleChange}
           data-testid="shipping-last-name-input"
-        /> 
+        />
         <Input
           label="Alamat"
           name="shipping_address.address_1"
@@ -146,15 +157,26 @@ const ShippingAddress = ({
           autoComplete="organization"
           data-testid="shipping-company-input"
         />
-        <Input
-          label="Kode pos"
-          name="shipping_address.postal_code"
-          autoComplete="postal-code"
-          value={formData["shipping_address.postal_code"]}
-          onChange={handleChange}
-          required
-          data-testid="shipping-postal-code-input"
-        />
+        <div>
+          <Input
+            label="Kode pos"
+            name="shipping_address.postal_code"
+            autoComplete="postal-code"
+            inputMode="numeric"
+            pattern="[0-9]{5}"
+            maxLength={5}
+            title="Kode pos harus 5 digit angka."
+            value={postalCode}
+            onChange={handlePostalCodeChange}
+            required
+            data-testid="shipping-postal-code-input"
+          />
+          {showPostalError && (
+            <p className="mt-1 text-xs text-red-700">
+              Kode pos harus 5 digit angka.
+            </p>
+          )}
+        </div>
         <Input
           label="Kota"
           name="shipping_address.city"

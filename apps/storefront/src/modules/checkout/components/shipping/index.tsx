@@ -116,6 +116,17 @@ const Shipping: React.FC<ShippingProps> = ({
 
   const hasPickupOptions = !!_pickupMethods?.length
 
+  // Semua opsi kurir (harga dihitung) gagal dapat tarif
+  const calculatedMethods =
+    _shippingMethods?.filter((sm) => sm.price_type === "calculated") ?? []
+
+  const noCourierPrice =
+    !isLoadingPrices &&
+    calculatedMethods.length > 0 &&
+    calculatedMethods.every(
+      (sm) => typeof calculatedPricesMap[sm.id] !== "number"
+    )
+
   useEffect(() => {
     setIsLoadingPrices(true)
 
@@ -139,6 +150,8 @@ const Shipping: React.FC<ShippingProps> = ({
           setCalculatedPricesMap(pricesMap)
           setIsLoadingPrices(false)
         })
+      } else {
+        setIsLoadingPrices(false)
       }
     }
 
@@ -267,6 +280,16 @@ const Shipping: React.FC<ShippingProps> = ({
                       <span className="justify-self-end text-[#24231f]">-</span>
                     </Radio>
                   </RadioGroup>
+                )}
+
+                {noCourierPrice && (
+                  <p
+                    className="mb-3 text-xs leading-6 text-red-700"
+                    data-testid="courier-price-unavailable"
+                  >
+                    Tarif kurir belum tersedia untuk kode pos ini. Periksa
+                    kembali kode pos (5 digit) atau pilih Pengiriman Standar.
+                  </p>
                 )}
 
                 <RadioGroup

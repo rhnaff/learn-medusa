@@ -13,7 +13,7 @@ import PaymentContainer, {
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useCallback, useEffect, useState } from "react"
 
-type PaymentChoice = "transfer" | "cod"
+type PaymentChoice = "qris" | "transfer" | "cod"
 type BankChoice = "bca" | "bri" | "bni" | "mandiri"
 
 const BANKS: { id: BankChoice; title: string }[] = [
@@ -29,6 +29,11 @@ const CHOICES: {
   desc: string
 }[] = [
   {
+    id: "qris",
+    title: "QRIS",
+    desc: "Scan QR dengan GoPay, DANA, OVO, ShopeePay, atau m-banking.",
+  },
+  {
     id: "transfer",
     title: "Transfer Bank",
     desc: "Pilih bank tujuan untuk melakukan pembayaran.",
@@ -41,7 +46,7 @@ const CHOICES: {
 ]
 
 const toChoice = (value: unknown): PaymentChoice =>
-  value === "cod" ? "cod" : "transfer"
+  value === "cod" || value === "qris" ? value : "transfer"
 
 const getInfo = (providerId?: string) =>
   providerId ? (paymentInfoMap as Record<string, any>)[providerId] : undefined
@@ -200,6 +205,12 @@ const Payment = ({
   const selectedBankTitle = BANKS.find(
     (bank) => bank.id === selectedBank
   )?.title
+
+  const detailLabel: Record<PaymentChoice, string> = {
+    qris: "QRIS",
+    transfer: `Transfer Bank - ${selectedBankTitle}`,
+    cod: "Bayar di tempat (COD)",
+  }
 
   return (
     <div className="border-b border-[#e9e6df] pb-8">
@@ -402,11 +413,7 @@ const Payment = ({
                   <div className="flex h-7 w-fit items-center border border-[#e9e6df] p-2">
                     {getInfo(selectedPaymentMethod)?.icon || <CreditCard />}
                   </div>
-                  <span>
-                    {choice === "transfer"
-                      ? `Transfer Bank - ${selectedBankTitle}`
-                      : "Bayar di tempat (COD)"}
-                  </span>
+                  <span>{detailLabel[choice]}</span>
                 </div>
               </div>
             </div>

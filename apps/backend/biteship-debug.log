@@ -1,0 +1,9 @@
+2026-12-15T04:30:54.562Z [biteship] provider dimuat | apiKey terisi: true | asal: 12130 | berat default: 500 | harga cadangan: 20000
+2026-12-15T04:30:54.563Z [biteship] calculatePrice dipanggil | kurir: jne | kode pos tujuan: 65789 | jumlah item: 1 | kunci context: id,locale,currency_code,region_id,items,shipping_address,from_location
+2026-12-15T04:30:54.565Z [biteship] meminta tarif | asal: 12130 | tujuan: 65789 | kurir: jne | item: [{"name":"Atasan","value":65000,"weight":400,"quantity":1}]
+2026-12-15T04:31:43.566Z [biteship] provider dimuat | apiKey terisi: true | asal: 12130 | berat default: 500 | harga cadangan: 20000
+2026-12-15T04:31:43.571Z [biteship] calculatePrice dipanggil | kurir: jne | kode pos tujuan: 65789 | jumlah item: 1 | kunci context: id,locale,currency_code,region_id,items,shipping_address,from_location
+2026-12-15T04:31:43.583Z [biteship] meminta tarif | asal: 12130 | tujuan: 65789 | kurir: jne | item: [{"name":"Atasan","value":65000,"weight":400,"quantity":1}]
+2026-12-15T04:32:54.900Z [biteship] provider dimuat | apiKey terisi: true | asal: 12130 | berat default: 500 | harga cadangan: 20000
+2026-12-15T04:32:54.904Z [biteship] calculatePrice dipanggil | kurir: jne | kode pos tujuan: 65789 | jumlah item: 1 | kunci context: id,locale,currency_code,region_id,items,shipping_address,from_location
+2026-12-15T04:32:54.907Z [biteship] meminta tarif | asal: 12130 | tujuan: 65789 | kurir: jne | item: [{"name":"Atasan","value":65000,"weight":400,"quantity":1}]

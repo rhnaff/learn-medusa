@@ -10,9 +10,10 @@ import OrderDetails from "@modules/order/components/order-details"
 import ShippingDetails from "@modules/order/components/shipping-details"
 import PaymentDetails from "@modules/order/components/payment-details"
 import PaymentProofUpload from "@modules/order/components/payment-proof-upload"
+import QrisPayment from "@modules/order/components/qris-payment"
 import { HttpTypes } from "@medusajs/types"
 
-type PaymentChoice = "transfer" | "cod"
+type PaymentChoice = "qris" | "transfer" | "cod"
 type BankChoice = "bca" | "bri" | "bni" | "mandiri"
 
 // GANTI semua nomor rekening dan nama pemilik di bawah dengan data asli.
@@ -46,13 +47,19 @@ const BANK_ACCOUNTS: Record<
   },
 }
 
+const CHOICE_LABELS: Record<PaymentChoice, string> = {
+  qris: "QRIS",
+  transfer: "Transfer Bank",
+  cod: "COD (Bayar di Tempat)",
+}
+
 type OrderCompletedTemplateProps = {
   order: HttpTypes.StoreOrder
 }
 
 const getPaymentChoice = (value: unknown): PaymentChoice => {
-  if (value === "cod") {
-    return "cod"
+  if (value === "cod" || value === "qris") {
+    return value
   }
 
   return "transfer"
@@ -80,10 +87,14 @@ export default async function OrderCompletedTemplate({
 
   const providerId = order.payment_collections?.[0]?.payments?.[0]?.provider_id
 
+  const isCanceled = order.status === "canceled"
+
   // Kotak pembayaran tampil jika provider manual, belum terbaca,
-  // atau order punya pilihan pembayaran (transfer/cod) di metadata.
+  // atau order punya pilihan pembayaran di metadata.
+  // Tidak tampil kalau order sudah dibatalkan.
   const showManualPayment =
-    !providerId || isManual(providerId) || !!order.metadata?.payment_choice
+    !isCanceled &&
+    (!providerId || isManual(providerId) || !!order.metadata?.payment_choice)
 
   const choice = getPaymentChoice(order.metadata?.payment_choice)
 
@@ -100,6 +111,18 @@ export default async function OrderCompletedTemplate({
     order.payment_status === "captured" ||
     order.metadata?.payment_proof_status === "approved"
 
+  const getCancelMessage = () => {
+    if (isPaid) {
+      return "Pembayaranmu sudah tercatat. Silakan hubungi layanan pelanggan untuk proses pengembalian dana."
+    }
+
+    if (choice === "cod") {
+      return "Pesanan ini sudah dibatalkan dan tidak akan dikirim."
+    }
+
+    return "Pesanan ini dibatalkan karena pembayaran belum kami terima sampai batas waktu."
+  }
+
   return (
     <div className="min-h-[calc(100vh-64px)] bg-[#faf9f6] py-10 text-[#24231f]">
       <div className="mx-auto flex h-full w-full max-w-4xl flex-col items-center justify-center gap-y-10 px-5 md:px-10">
@@ -110,16 +133,43 @@ export default async function OrderCompletedTemplate({
           data-testid="order-complete-container"
         >
           <div className="mb-4 flex flex-col gap-y-3">
-            <p className="text-[10px] tracking-[4px] text-[#a18d72]">
-              PESANAN DIKONFIRMASI
+            <p
+              className={`text-[10px] tracking-[4px] ${
+                isCanceled ? "text-red-700" : "text-[#a18d72]"
+              }`}
+            >
+              {isCanceled ? "PESANAN DIBATALKAN" : "PESANAN DIKONFIRMASI"}
             </p>
 
             <h1 className="font-serif text-3xl font-light md:text-4xl">
-              Terima kasih!
+              {isCanceled ? "Pesanan dibatalkan" : "Terima kasih!"}
             </h1>
 
-            <p className="text-sm text-[#77746d]">Pesananmu berhasil dibuat.</p>
+            <p className="text-sm text-[#77746d]">
+              {isCanceled
+                ? `Pesanan #${order.display_id} sudah tidak aktif.`
+                : "Pesananmu berhasil dibuat."}
+            </p>
           </div>
+
+          {isCanceled && (
+            <div
+              className="flex flex-col gap-y-2 border border-red-200 bg-red-50 p-6"
+              data-testid="order-canceled-notice"
+            >
+              <p className="text-sm font-medium text-red-800">
+                {getCancelMessage()}
+              </p>
+
+              {!isPaid && choice !== "cod" && (
+                <p className="text-xs leading-6 text-red-700">
+                  Mohon jangan melakukan pembayaran untuk pesanan ini. Silakan
+                  buat pesanan baru. Jika sudah terlanjur membayar, hubungi
+                  layanan pelanggan.
+                </p>
+              )}
+            </div>
+          )}
 
           {showManualPayment && (
             <div
@@ -127,10 +177,7 @@ export default async function OrderCompletedTemplate({
               data-testid="manual-payment-instructions"
             >
               <p className="text-[10px] uppercase tracking-[3px] text-[#a18d72]">
-                Cara pembayaran:{" "}
-                {choice === "transfer"
-                  ? "Transfer Bank"
-                  : "COD (Bayar di Tempat)"}
+                Cara pembayaran: {CHOICE_LABELS[choice]}
               </p>
 
               <div className="flex flex-col gap-y-1 text-sm leading-7">
@@ -138,6 +185,8 @@ export default async function OrderCompletedTemplate({
 
                 <span className="text-xl font-semibold">{totalToPay}</span>
               </div>
+
+              {choice === "qris" && <QrisPayment orderId={order.id} />}
 
               {choice === "transfer" && (
                 <>
@@ -188,6 +237,9 @@ export default async function OrderCompletedTemplate({
                         order.metadata?.payment_proof_status as
                           | string
                           | undefined
+                      }
+                      proofNote={
+                        order.metadata?.payment_proof_note as string | undefined
                       }
                     />
                   )}

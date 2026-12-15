@@ -1,17 +1,19 @@
 import { HttpTypes } from "@medusajs/types"
 import { Text } from "@modules/common/components/ui"
+import { orderStatus } from "@lib/util/order-status"
 
 type OrderDetailsProps = {
   order: HttpTypes.StoreOrder
   showStatus?: boolean
+  paymentInfo?: Record<string, unknown>
 }
 
-const OrderDetails = ({ order, showStatus }: OrderDetailsProps) => {
-  const formatStatus = (str: string) => {
-    const formatted = str.split("_").join(" ")
-
-    return formatted.slice(0, 1).toUpperCase() + formatted.slice(1)
-  }
+const OrderDetails = ({
+  order,
+  showStatus,
+  paymentInfo,
+}: OrderDetailsProps) => {
+  const status = orderStatus(order, paymentInfo)
 
   return (
     <div>
@@ -35,27 +37,21 @@ const OrderDetails = ({ order, showStatus }: OrderDetailsProps) => {
         Nomor Pesanan: <span data-testid="order-id">{order.display_id}</span>
       </Text>
 
-      <div className="flex items-center text-compact-small gap-x-4 mt-4">
-        {showStatus && (
-          <>
-            <Text>
-              Status Pesanan:{" "}
-              <span className="text-ui-fg-subtle " data-testid="order-status">
-                {formatStatus(order.fulfillment_status)}
-              </span>
+      {showStatus && (
+        <div className="flex flex-col text-compact-small gap-y-1 mt-4">
+          <Text>
+            Status Pesanan:{" "}
+            <span className="text-ui-fg-subtle " data-testid="order-status">
+              {status.label}
+            </span>
+          </Text>
+          {status.hint && (
+            <Text className="text-ui-fg-subtle" data-testid="order-status-hint">
+              {status.hint}
             </Text>
-            <Text>
-              Status Pembayaran:{" "}
-              <span
-                className="text-ui-fg-subtle "
-                data-testid="order-payment-status"
-              >
-                {formatStatus(order.payment_status)}
-              </span>
-            </Text>
-          </>
-        )}
-      </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }
