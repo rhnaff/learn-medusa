@@ -28,6 +28,9 @@ module.exports = defineConfig({
             options: {
               apiKey: process.env.BITESHIP_API_KEY,
               originPostalCode: process.env.BITESHIP_ORIGIN_POSTAL_CODE,
+              originContactName: process.env.BITESHIP_ORIGIN_CONTACT_NAME,
+              originContactPhone: process.env.BITESHIP_ORIGIN_CONTACT_PHONE,
+              originAddress: process.env.BITESHIP_ORIGIN_ADDRESS,
               defaultWeightGrams: Number(
                 process.env.BITESHIP_DEFAULT_WEIGHT_GRAMS ?? 500,
               ),

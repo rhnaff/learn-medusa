@@ -16,6 +16,9 @@ import { useCallback, useEffect, useState } from "react"
 type PaymentChoice = "qris" | "transfer" | "cod"
 type BankChoice = "bca" | "bri" | "bni" | "mandiri"
 
+// Batas nilai pesanan COD (rupiah). Samakan dengan COD_MAX_AMOUNT di backend.
+const COD_MAX_AMOUNT = 1000000
+
 const BANKS: { id: BankChoice; title: string }[] = [
   { id: "bca", title: "BCA" },
   { id: "bri", title: "BRI" },
@@ -50,6 +53,8 @@ const toChoice = (value: unknown): PaymentChoice =>
 
 const getInfo = (providerId?: string) =>
   providerId ? (paymentInfoMap as Record<string, any>)[providerId] : undefined
+
+const formatRupiah = (amount: number) => `Rp${amount.toLocaleString("id-ID")}`
 
 const Payment = ({
   cart,
@@ -89,6 +94,9 @@ const Payment = ({
   const otherMethods =
     availablePaymentMethods?.filter((m) => !isManual(m.id)) ?? []
 
+  // COD tidak tersedia kalau total pesanan melebihi batas
+  const codBlocked = Number(cart.total ?? 0) > COD_MAX_AMOUNT
+
   const setPaymentMethod = async (method: string) => {
     setError(null)
     setSelectedPaymentMethod(method)
@@ -103,6 +111,15 @@ const Payment = ({
   // Simpan pilihan pembayaran (dan bank, khusus transfer) ke metadata cart.
   const handleChoice = async (value: PaymentChoice) => {
     if (!manualMethod) return
+
+    if (value === "cod" && codBlocked) {
+      setError(
+        `COD hanya untuk pesanan sampai ${formatRupiah(
+          COD_MAX_AMOUNT
+        )}. Silakan pilih Transfer Bank atau QRIS.`
+      )
+      return
+    }
 
     setError(null)
     setChoice(value)
@@ -188,9 +205,14 @@ const Payment = ({
     setError(null)
   }, [isOpen])
 
+  // Kalau total naik melewati batas saat COD terpilih, COD tidak boleh lanjut
+  const codSelectedButBlocked =
+    isManual(selectedPaymentMethod) && choice === "cod" && codBlocked
+
   const isSubmitDisabled =
     (isStripeLike(selectedPaymentMethod) && !paymentComplete) ||
     (!selectedPaymentMethod && !paidByGiftcard) ||
+    codSelectedButBlocked ||
     isLoading
 
   const savedChoiceTitle = CHOICES.find(
@@ -256,17 +278,23 @@ const Payment = ({
                     const selected =
                       isManual(selectedPaymentMethod) && choice === option.id
 
+                    const disabled = option.id === "cod" && codBlocked
+
                     return (
                       <RadioOption
                         key={option.id}
                         value={option.id}
+                        disabled={disabled}
                         data-testid={`payment-choice-${option.id}`}
                         className={clx(
-                          "mb-2 flex cursor-pointer flex-col gap-y-1 border px-6 py-4 text-sm transition",
+                          "mb-2 flex flex-col gap-y-1 border px-6 py-4 text-sm transition",
                           {
-                            "border-[#292821] bg-white": selected,
-                            "border-[#d8d4cc] hover:border-[#292821]":
-                              !selected,
+                            "cursor-pointer border-[#292821] bg-white":
+                              selected && !disabled,
+                            "cursor-pointer border-[#d8d4cc] hover:border-[#292821]":
+                              !selected && !disabled,
+                            "cursor-not-allowed border-[#e9e6df] opacity-50":
+                              disabled,
                           }
                         )}
                       >
@@ -285,7 +313,18 @@ const Payment = ({
                           <span className="text-[#24231f]">{option.title}</span>
                         </div>
 
-                        {selected && (
+                        {disabled && (
+                          <p
+                            className="pl-8 text-xs leading-6 text-red-700"
+                            data-testid="cod-limit-message"
+                          >
+                            COD hanya untuk pesanan sampai{" "}
+                            {formatRupiah(COD_MAX_AMOUNT)}. Pesananmu melebihi
+                            batas, silakan pilih Transfer Bank atau QRIS.
+                          </p>
+                        )}
+
+                        {selected && !disabled && (
                           <>
                             <p className="pl-8 text-xs leading-6 text-[#77746d]">
                               {option.desc}
@@ -365,6 +404,13 @@ const Payment = ({
                 Kartu hadiah
               </p>
             </div>
+          )}
+
+          {codSelectedButBlocked && (
+            <p className="mt-2 text-xs leading-6 text-red-700">
+              Total pesananmu melebihi batas COD. Pilih Transfer Bank atau QRIS
+              untuk melanjutkan.
+            </p>
           )}
 
           <ErrorMessage

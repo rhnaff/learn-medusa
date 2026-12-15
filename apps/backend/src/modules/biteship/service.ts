@@ -11,9 +11,21 @@ type InjectedDependencies = {
 type Options = {
   apiKey: string;
   originPostalCode: string;
+  originContactName?: string;
+  originContactPhone?: string;
+  originAddress?: string;
   defaultWeightGrams?: number;
   fallbackPrice?: number;
 };
+
+type RateItem = {
+  name: string;
+  value: number;
+  weight: number;
+  quantity: number;
+};
+
+type Rate = { price: number; service: string };
 
 const BASE_URL = "https://api.biteship.com";
 const CACHE_TTL_MS = 10 * 60 * 1000;
@@ -28,6 +40,14 @@ const COURIERS = [
 
 const isPostalCode = (value: unknown): value is string =>
   typeof value === "string" && /^\d{5}$/.test(value.trim());
+
+// Angka dari Medusa bisa berupa number atau objek BigNumber ({ value })
+const toNumber = (value: any): number => {
+  if (value && typeof value === "object" && "value" in value) {
+    return Number(value.value);
+  }
+  return Number(value);
+};
 
 // Error dari Biteship. useFallback = true hanya kalau Biteship tidak bisa
 // dihubungi atau sedang bermasalah (bukan karena data kita salah).
@@ -46,7 +66,7 @@ class BiteshipFulfillmentProviderService extends AbstractFulfillmentProviderServ
   protected logger_: Logger;
   protected options_: Options;
   // Cache supaya tarif yang sama tidak diminta berulang (tiap request rates berbayar).
-  protected cache_ = new Map<string, { price: number; expires: number }>();
+  protected cache_ = new Map<string, { rate: Rate; expires: number }>();
 
   constructor({ logger }: InjectedDependencies, options: Options) {
     super();
@@ -56,7 +76,11 @@ class BiteshipFulfillmentProviderService extends AbstractFulfillmentProviderServ
     logger.info(
       `[biteship] provider dimuat | apiKey terisi: ${Boolean(
         options?.apiKey,
-      )} | asal: ${options?.originPostalCode}`,
+      )} | asal: ${options?.originPostalCode} | pengirim terisi: ${Boolean(
+        options?.originContactName &&
+          options?.originContactPhone &&
+          options?.originAddress,
+      )}`,
     );
   }
 
@@ -128,10 +152,195 @@ class BiteshipFulfillmentProviderService extends AbstractFulfillmentProviderServ
     }
   }
 
-  // Tahap 1: belum membuat pengiriman di Biteship. Fulfillment di admin
-  // tetap bisa dibuat dan ditandai dikirim secara manual.
-  async createFulfillment(): Promise<any> {
-    return { data: {}, labels: [] };
+  // Dipanggil saat admin menekan "Create Fulfillment": membuat pesanan
+  // pengiriman di Biteship (resi dan pickup).
+  async createFulfillment(
+    data: any,
+    items: any,
+    order: any,
+    fulfillment: any,
+  ): Promise<any> {
+    const courier = String(data?.courier ?? "");
+    if (!courier) {
+      throw new MedusaError(
+        MedusaError.Types.INVALID_DATA,
+        "Kode kurir tidak ditemukan pada metode pengiriman.",
+      );
+    }
+
+    const o = this.options_;
+    const originName = String(o.originContactName ?? "").trim();
+    const originPhone = String(o.originContactPhone ?? "").replace(/\D/g, "");
+    const originAddress = String(o.originAddress ?? "").trim();
+    const origin = String(o.originPostalCode ?? "").trim();
+
+    if (!originName || !originPhone || !originAddress || !isPostalCode(origin)) {
+      throw new MedusaError(
+        MedusaError.Types.INVALID_DATA,
+        "Data toko pengirim belum lengkap (BITESHIP_ORIGIN_CONTACT_NAME, BITESHIP_ORIGIN_CONTACT_PHONE, BITESHIP_ORIGIN_ADDRESS, BITESHIP_ORIGIN_POSTAL_CODE).",
+      );
+    }
+
+    const address = order?.shipping_address;
+    const destination = String(address?.postal_code ?? "").trim();
+    if (!isPostalCode(destination)) {
+      throw new MedusaError(
+        MedusaError.Types.INVALID_DATA,
+        `Kode pos tujuan tidak valid (${destination || "kosong"}).`,
+      );
+    }
+
+    const destinationPhone = String(address?.phone ?? "").replace(/\D/g, "");
+    if (destinationPhone.length < 8) {
+      throw new MedusaError(
+        MedusaError.Types.INVALID_DATA,
+        "Nomor telepon pembeli belum valid, pengiriman tidak bisa dibuat.",
+      );
+    }
+
+    const destinationName =
+      `${address?.first_name ?? ""} ${address?.last_name ?? ""}`.trim() ||
+      "Pembeli";
+
+    const destinationAddress = [address?.address_1, address?.city]
+      .filter(Boolean)
+      .join(", ");
+
+    const defaultWeight = Number(o.defaultWeightGrams ?? 500);
+    const sourceItems: any[] =
+      Array.isArray(order?.items) && order.items.length > 0
+        ? order.items
+        : (items ?? []);
+
+    const rateItems: RateItem[] = sourceItems.map((item: any) => {
+      const quantity = Math.max(1, toNumber(item?.quantity ?? 1) || 1);
+      const weight =
+        toNumber(item?.variant?.weight ?? item?.product?.weight ?? 0) ||
+        defaultWeight;
+      const value = Math.max(
+        1,
+        Math.round(toNumber(item?.unit_price ?? 0) || 0),
+      );
+
+      return {
+        name: String(item?.title ?? item?.product_title ?? "Produk"),
+        value,
+        weight,
+        quantity,
+      };
+    });
+
+    if (rateItems.length === 0) {
+      throw new MedusaError(
+        MedusaError.Types.INVALID_DATA,
+        "Tidak ada item yang perlu dikirim.",
+      );
+    }
+
+    // Layanan kurir (misalnya reg) = yang termurah, sama seperti saat checkout
+    let rate: Rate;
+    try {
+      rate = await this.requestRate(courier, origin, destination, rateItems);
+    } catch (e: any) {
+      throw new MedusaError(
+        MedusaError.Types.INVALID_DATA,
+        `Layanan kurir tidak ditemukan: ${e?.message}`,
+      );
+    }
+
+    const metadata: any = order?.metadata ?? {};
+    const isCod = metadata.payment_choice === "cod";
+    const total = Math.round(toNumber(order?.total ?? 0) || 0);
+
+    this.logger_.info(
+      `[biteship] membuat pengiriman | kurir: ${courier}/${rate.service} | tujuan: ${destination} | COD: ${isCod} | total: ${total} | kunci order: ${Object.keys(
+        order ?? {},
+      ).join(",")}`,
+    );
+
+    const payload: Record<string, unknown> = {
+      reference_id: order?.display_id ? `VLR-${order.display_id}` : undefined,
+      origin_contact_name: originName,
+      origin_contact_phone: originPhone,
+      origin_address: originAddress,
+      origin_postal_code: Number(origin),
+      destination_contact_name: destinationName,
+      destination_contact_phone: destinationPhone,
+      destination_contact_email: order?.email || undefined,
+      destination_address: destinationAddress || "Alamat pembeli",
+      destination_postal_code: Number(destination),
+      courier_company: courier,
+      courier_type: rate.service,
+      delivery_type: "now",
+      items: rateItems.map((item) => ({
+        name: item.name,
+        description: item.name,
+        category: "fashion",
+        value: item.value,
+        quantity: item.quantity,
+        weight: item.weight,
+      })),
+    };
+
+    if (isCod) {
+      payload.destination_cash_on_delivery = total;
+      payload.destination_cash_on_delivery_type = "7_days";
+    }
+
+    let response: Response;
+    try {
+      response = await fetch(`${BASE_URL}/v1/orders`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${o.apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      });
+    } catch (e: any) {
+      throw new MedusaError(
+        MedusaError.Types.UNEXPECTED_STATE,
+        `Biteship tidak dapat dihubungi: ${e?.message}`,
+      );
+    }
+
+    const body: any = await response.json().catch(() => ({}));
+
+    if (!response.ok || body?.success === false) {
+      throw new MedusaError(
+        MedusaError.Types.INVALID_DATA,
+        `Biteship menolak pengiriman (${response.status}): ${
+          body?.error ?? body?.message ?? "error"
+        }`,
+      );
+    }
+
+    const waybill = body?.courier?.waybill_id;
+    const trackingLink = body?.courier?.link;
+
+    this.logger_.info(
+      `[biteship] pengiriman dibuat | id: ${body?.id} | status: ${body?.status} | resi: ${waybill ?? "belum ada"}`,
+    );
+
+    return {
+      data: {
+        biteship_order_id: body?.id ?? null,
+        biteship_status: body?.status ?? null,
+        waybill_id: waybill ?? null,
+        courier: courier,
+        courier_service: rate.service,
+        cash_on_delivery: isCod ? total : null,
+      },
+      labels: waybill
+        ? [
+            {
+              tracking_number: String(waybill),
+              tracking_url: String(trackingLink ?? ""),
+              label_url: "",
+            },
+          ]
+        : [],
+    };
   }
 
   async cancelFulfillment(): Promise<any> {
@@ -167,12 +376,11 @@ class BiteshipFulfillmentProviderService extends AbstractFulfillmentProviderServ
     );
   }
 
+  // Tarif untuk checkout (dari data cart)
   protected async fetchPrice(optionData: any, context: any): Promise<number> {
     const courier = this.courierFrom(optionData);
     if (!courier)
-      throw new BiteshipError(
-        "kode kurir tidak ditemukan pada shipping option",
-      );
+      throw new BiteshipError("kode kurir tidak ditemukan pada shipping option");
 
     const destination = context?.shipping_address?.postal_code;
     if (!isPostalCode(destination)) {
@@ -192,7 +400,7 @@ class BiteshipFulfillmentProviderService extends AbstractFulfillmentProviderServ
     }
 
     const defaultWeight = Number(this.options_.defaultWeightGrams ?? 500);
-    const items = (context?.items ?? [])
+    const items: RateItem[] = (context?.items ?? [])
       .filter((item: any) => item?.requires_shipping !== false)
       .map((item: any) => {
         const quantity = Math.max(1, Number(item?.quantity ?? 1));
@@ -210,14 +418,26 @@ class BiteshipFulfillmentProviderService extends AbstractFulfillmentProviderServ
     if (items.length === 0)
       throw new BiteshipError("tidak ada item yang perlu dikirim");
 
-    const cacheKey = JSON.stringify([
+    const rate = await this.requestRate(
       courier,
       origin,
       destination.trim(),
       items,
-    ]);
+    );
+
+    return rate.price;
+  }
+
+  // Minta tarif ke Biteship dan ambil layanan termurah dari kurir itu
+  protected async requestRate(
+    courier: string,
+    origin: string,
+    destination: string,
+    items: RateItem[],
+  ): Promise<Rate> {
+    const cacheKey = JSON.stringify([courier, origin, destination, items]);
     const cached = this.cache_.get(cacheKey);
-    if (cached && cached.expires > Date.now()) return cached.price;
+    if (cached && cached.expires > Date.now()) return cached.rate;
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
@@ -232,7 +452,7 @@ class BiteshipFulfillmentProviderService extends AbstractFulfillmentProviderServ
         },
         body: JSON.stringify({
           origin_postal_code: Number(origin),
-          destination_postal_code: Number(destination.trim()),
+          destination_postal_code: Number(destination),
           couriers: courier,
           items,
         }),
@@ -260,24 +480,28 @@ class BiteshipFulfillmentProviderService extends AbstractFulfillmentProviderServ
     }
 
     const pricing: any[] = Array.isArray(body?.pricing) ? body.pricing : [];
-    const forCourier = pricing.filter(
-      (p) =>
-        String(p?.courier_code ?? p?.company ?? "").toLowerCase() === courier,
-    );
-    const prices = forCourier
-      .map((p) => Number(p?.price))
-      .filter((n) => Number.isFinite(n) && n > 0);
+    const forCourier = pricing
+      .filter(
+        (p) =>
+          String(p?.courier_code ?? p?.company ?? "").toLowerCase() === courier,
+      )
+      .map((p) => ({
+        price: Number(p?.price),
+        service: String(p?.courier_service_code ?? p?.type ?? ""),
+      }))
+      .filter((p) => Number.isFinite(p.price) && p.price > 0 && p.service);
 
-    if (prices.length === 0) {
+    if (forCourier.length === 0) {
       throw new BiteshipError(
         `tidak ada tarif untuk kurir ${courier} pada rute ini`,
       );
     }
 
     // Sementara: ambil layanan termurah dari kurir itu.
-    const price = Math.min(...prices);
-    this.cache_.set(cacheKey, { price, expires: Date.now() + CACHE_TTL_MS });
-    return price;
+    const rate = forCourier.reduce((a, b) => (b.price < a.price ? b : a));
+
+    this.cache_.set(cacheKey, { rate, expires: Date.now() + CACHE_TTL_MS });
+    return rate;
   }
 }
 

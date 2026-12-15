@@ -238,6 +238,42 @@ export async function setShippingMethod({
 }
 
 /**
+ * Sebelum alamat diganti, kembalikan pengiriman ke opsi tarif tetap
+ * (Pengiriman Standar). Ongkir kurir (Biteship) bergantung pada kode pos,
+ * dan kalau kode pos baru ditolak, perhitungan ulang akan menggagalkan
+ * penyimpanan alamat. Pembeli memilih kurir lagi di langkah Pengiriman.
+ */
+async function resetShippingToFlat(cartId: string) {
+  try {
+    const cart = await retrieveCart(cartId, "id,*shipping_methods")
+
+    if ((cart?.shipping_methods?.length ?? 0) === 0) {
+      return
+    }
+
+    const { shipping_options } = await listCartOptions()
+
+    const flatOption = shipping_options.find(
+      (option) =>
+        option.price_type === "flat" &&
+        (
+          option as unknown as {
+            service_zone?: { fulfillment_set?: { type?: string } }
+          }
+        ).service_zone?.fulfillment_set?.type !== "pickup"
+    )
+
+    if (!flatOption) {
+      return
+    }
+
+    await setShippingMethod({ cartId, shippingMethodId: flatOption.id })
+  } catch {
+    // Kalau gagal, lanjutkan saja menyimpan alamat
+  }
+}
+
+/**
  * Menyimpan pilihan pembayaran pelanggan (transfer / qris / cod)
  * dan bank tujuan (khusus transfer) ke metadata keranjang,
  * supaya terlihat di pesanan.
@@ -351,6 +387,9 @@ export async function setAddresses(currentState: unknown, formData: FormData) {
     if (!cartId) {
       throw new Error("No existing cart found when setting addresses")
     }
+
+    // Lepas ongkir kurir dulu supaya kode pos baru tidak memblokir penyimpanan
+    await resetShippingToFlat(cartId)
 
     const data = {
       shipping_address: {
