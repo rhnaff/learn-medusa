@@ -1,5 +1,10 @@
 import { MedusaContainer } from "@medusajs/framework/types";
 import { cancelOrderWorkflow } from "@medusajs/medusa/core-flows";
+import {
+  getOrderForQris,
+  midtransRequest,
+  syncQrisPayment,
+} from "../lib/midtrans-qris";
 
 // ====== PENGATURAN UJI (ubah dua baris ini saja) ======
 // true  = batas bayar 1 menit, job jalan tiap menit (hanya untuk uji)
@@ -8,7 +13,7 @@ const TEST_MODE = true;
 
 // true  = hanya mencatat order yang akan dibatalkan (aman)
 // false = benar-benar membatalkan order
-const DRY_RUN = true;
+const DRY_RUN = false;
 // =======================================================
 
 const TTL_HOURS = TEST_MODE
@@ -46,7 +51,11 @@ export default async function cancelUnpaidOrders(container: MedusaContainer) {
     );
     const proofPending = order.metadata?.payment_proof_status === "pending";
     const isCod = order.metadata?.payment_choice === "cod";
-    return notCaptured && !proofPending && !isCod;
+    // Bukti ditolak: batas waktu dihitung ulang dari waktu penolakan
+    const recentlyRejected =
+      order.metadata?.payment_proof_status === "rejected" &&
+      new Date(order.metadata?.payment_proof_reviewed_at) > cutoff;
+    return notCaptured && !proofPending && !isCod && !recentlyRejected;
   });
 
   logger.info(
@@ -61,6 +70,19 @@ export default async function cancelUnpaidOrders(container: MedusaContainer) {
       continue;
     }
     try {
+      // Cek terakhir ke Midtrans, jaga-jaga kalau webhook tidak sampai
+      const midtransId = order.metadata?.midtrans_order_id;
+      if (midtransId) {
+        const check = await midtransRequest(`/${midtransId}/status`);
+        // Midtrans sedang bermasalah: jangan batalkan dulu
+        if (Number(check.status_code) >= 500) continue;
+
+        const full = await getOrderForQris(container, order.id);
+        if (await syncQrisPayment(container, full)) continue;
+        // Matikan QR supaya tidak bisa dibayar setelah order batal
+        await midtransRequest(`/${midtransId}/expire`, "POST");
+      }
+
       await cancelOrderWorkflow(container).run({
         input: { order_id: order.id },
       });
